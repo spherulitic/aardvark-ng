@@ -16,6 +16,7 @@
 #
 # Usage:
 #   deploy/update.sh [--full] [--no-promote] [--verify-only] [--require-baseline-match]
+#                    [--allow-tournament-removal=N]
 #
 #   --full                    full rebuild (AARDVARK_INCREMENTAL=0); default is incremental
 #   --no-promote              build + verify only; do not snapshot or promote
@@ -24,6 +25,13 @@
 #                             equals $SNAPSHOT_DIR/last_good.sha256. This is a
 #                             determinism test for rebuilds with unchanged inputs,
 #                             NOT a routine promotion gate.
+#   --allow-tournament-removal=N
+#                             (--full only, default 0; env AARDVARK_ALLOW_TOURNAMENT_REMOVAL)
+#                             deliberately let a full rebuild promote with up to N
+#                             tournaments fewer than the production baseline. For
+#                             correcting a bad upload (a duplicate event whose source
+#                             file was deleted). The removal is logged; the 95% games
+#                             drift gate still applies.
 #
 # A routine --full run advances last_good.sha256 (the normalized-dump checksum of
 # the last successful full promote) instead of being blocked by it. It is gated
@@ -65,20 +73,29 @@ MODE=incremental
 PROMOTE=1
 VERIFY_ONLY=0
 REQUIRE_BASELINE_MATCH=0
+ALLOW_TOURNAMENT_REMOVAL="${AARDVARK_ALLOW_TOURNAMENT_REMOVAL:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --full)                    MODE=full ;;
-    --no-promote)              PROMOTE=0 ;;
-    --verify-only)             VERIFY_ONLY=1 ;;
-    --incremental)             MODE=incremental ;;
-    --require-baseline-match)  REQUIRE_BASELINE_MATCH=1 ;;
+    --full)                           MODE=full ;;
+    --no-promote)                     PROMOTE=0 ;;
+    --verify-only)                    VERIFY_ONLY=1 ;;
+    --incremental)                    MODE=incremental ;;
+    --require-baseline-match)         REQUIRE_BASELINE_MATCH=1 ;;
+    --allow-tournament-removal=*)     ALLOW_TOURNAMENT_REMOVAL="${1#*=}" ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
 if [ "$MODE" = "full" ]; then INCREMENTAL=0; else INCREMENTAL=1; fi
+
+case "$ALLOW_TOURNAMENT_REMOVAL" in
+  ''|*[!0-9]*) echo "--allow-tournament-removal expects a non-negative integer (got '$ALLOW_TOURNAMENT_REMOVAL')" >&2; exit 2 ;;
+esac
+if [ "$ALLOW_TOURNAMENT_REMOVAL" != "0" ]; then
+  [ "$MODE" = "full" ] || { echo "--allow-tournament-removal requires --full" >&2; exit 2; }
+fi
 
 if [ "$REQUIRE_BASELINE_MATCH" = "1" ]; then
   [ "$MODE" = "full" ] || { echo "--require-baseline-match requires --full" >&2; exit 2; }
@@ -329,8 +346,14 @@ read -r t p d g pr tr <<< "$(counts "$STAGING_DB")"
 
 # Drift gate: staging must not have lost tournaments or a large share of games
 # relative to the production baseline it is about to replace.
-[ "${t:-0}" -ge "${pt:-0}" ] \
-  || fail "staging tournaments $t < production $pt -- NOT promoting"
+# --allow-tournament-removal=N is the one deliberate exception: a full rebuild
+# correcting a bad upload may legitimately hold N fewer tournaments. It lowers
+# only the tournament floor, and says so in the log.
+if [ "$ALLOW_TOURNAMENT_REMOVAL" -gt 0 ]; then
+  log "ALLOWING deliberate tournament removal: floor lowered by $ALLOW_TOURNAMENT_REMOVAL (production $pt)"
+fi
+[ "${t:-0}" -ge "$(( ${pt:-0} - ALLOW_TOURNAMENT_REMOVAL ))" ] \
+  || fail "staging tournaments $t < production $pt (removal allowance $ALLOW_TOURNAMENT_REMOVAL) -- NOT promoting"
 min_games=$(( ${pg:-0} * 95 / 100 ))
 [ "${g:-0}" -ge "$min_games" ] \
   || fail "staging games $g < 95% of production ($min_games) -- NOT promoting"
