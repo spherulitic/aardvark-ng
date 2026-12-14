@@ -1,9 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 
+# Modes:
+#   incremental            add newly uploaded files (default update path)
+#   full                   full rebuild
+#   full-N                 full rebuild that expects to lose up to N tournaments
+#                          (a deliberate removal: duplicate upload corrected by
+#                          deleting its source file; see update.sh)
+#   verify-only            check staging against production, no build
 case "${1:-}" in
   incremental) exec /srv/aardvark-ng/deploy/update.sh --incremental ;;
   full)        exec /srv/aardvark-ng/deploy/update.sh --full ;;
+  full-*)      n="${1#full-}"
+               case "$n" in ''|*[!0-9]*) echo "bad removal allowance: ${1:-}" >&2; exit 2 ;; esac
+               exec /srv/aardvark-ng/deploy/update.sh --full --allow-tournament-removal="$n" ;;
   verify-only) exec /srv/aardvark-ng/deploy/update.sh --verify-only ;;
   *) echo "unknown mode: ${1:-}" >&2; exit 2 ;;
 esac
