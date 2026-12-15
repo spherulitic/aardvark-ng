@@ -44,6 +44,11 @@
 
 set -euo pipefail
 
+# Keep the original arguments: the option loop below shifts them all away, and
+# the self-update re-exec (see "Sync code") must pass them on unchanged —
+# otherwise a --full run that also pulls code silently becomes --incremental.
+ORIG_ARGS=("$@")
+
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${AARDVARK_ENV_FILE:-/etc/aardvark/aardvark.env}"
 MYSQL_CNF="${AARDVARK_MYSQL_CNF:-/etc/aardvark/mysql.cnf}"
@@ -224,7 +229,7 @@ if [ "${AARDVARK_SELF_UPDATED:-0}" != "1" ]; then
     SELF="$(cd "$(dirname "$SELF")" && pwd)/$(basename "$SELF")"
     log "code updated ${BEFORE_SHA:0:8} -> ${AFTER_SHA:0:8}: re-executing $SELF"
     export AARDVARK_SELF_UPDATED=1
-    exec "$SELF" "$@"
+    exec "$SELF" "${ORIG_ARGS[@]}"
   fi
   log "HEAD: ${AFTER_SHA:0:8} (unchanged)"
 else
